@@ -1,0 +1,142 @@
+---
+title: "Determinants of Condominium Prices in Busan, South Korea"
+author: "Rince Sebastian (25252984)"
+date: "2026-04-18"
+output: html_document
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+```{r load_libraries_and_data}
+library(readxl)
+library(lmtest)
+library(sandwich)
+library(car)
+library(stargazer)
+
+setwd("C:/Users/sebastian ulahannan/Desktop/EC/EC-PROJECT")
+busan <- read_excel("BUSANDATASET.xlsx")
+
+cat("Rows:", nrow(busan), "| Columns:", ncol(busan))
+```
+
+```{r transformations}
+busan$log_price  <- log(busan$`Condominium price per M2`)
+busan$log_subway <- log(busan$`Network distance to nearest subway station` + 1)
+busan$log_CBD    <- log(busan$`Network distance to the CBD`)
+busan$log_water  <- log(busan$`Network distance to nearest waterfront` + 1)
+```
+
+```{r descriptive_stats}
+desc_vars <- busan[, c(
+  "Condominium price per M2", "log_price", "Size of unit", "Floor",
+  "Construction year", "Parking space per household",
+  "Number of households", "Network distance to nearest subway station",
+  "Population density", "Ratio of adults with higher degrees")]
+summary(desc_vars)
+```
+
+```{r plots}
+par(mfrow = c(1, 2))
+hist(busan$`Condominium price per M2`, main = "Raw Price per m²",
+     xlab = "KRW per m²", col = "steelblue", breaks = 60)
+hist(busan$log_price, main = "Log Price per m²",
+     xlab = "ln(KRW per m²)", col = "darkgreen", breaks = 60)
+
+par(mfrow = c(1, 1))
+plot(busan$log_subway, busan$log_price,
+     main = "Log Price vs Log Subway Distance",
+     xlab = "Log(Subway Distance, m)", ylab = "Log(Price per m²)",
+     col = rgb(0, 0, 1, alpha = 0.1), pch = 16, cex = 0.4)
+abline(lm(log_price ~ log_subway, data = busan), col = "red", lwd = 2)
+```
+
+```{r model1}
+model1 <- lm(log_price ~ log_subway + Floor + `Construction year` +
+               `Size of unit` + `Parking space per household` +
+               `Number of households` + `Heating type` +
+               Spring + Autumn + Winter, data = busan)
+summary(model1)
+```
+
+```{r model2}
+model2 <- lm(log_price ~ log_subway + Floor + `Construction year` +
+               `Size of unit` + `Parking space per household` +
+               `Number of households` + `Heating type` +
+               log_CBD + `Number of bus stops` +
+               `Ratio of adults with higher degrees` +
+               `Population density` + log_water +
+               Spring + Autumn + Winter, data = busan)
+summary(model2)
+```
+
+```{r hypothesis_tests}
+# t-test on subway distance
+coef_subway <- summary(model2)$coefficients["log_subway", ]
+cat("Coefficient:", round(coef_subway[1], 4),
+    "| t-stat:", round(coef_subway[3], 3),
+    "| p-value:", format(coef_subway[4], scientific = TRUE), "\n")
+
+# 95% Confidence intervals
+confint(model2, level = 0.95)
+
+# General F-test: Model 1 vs Model 2
+anova(model1, model2)
+```
+
+```{r heteroskedasticity}
+# Breusch-Pagan test
+bptest(model1)
+bptest(model2)
+
+# White test
+bptest(model1, ~ fitted(model1) + I(fitted(model1)^2))
+bptest(model2, ~ fitted(model2) + I(fitted(model2)^2))
+```
+
+```{r robust_se}
+coeftest(model1, vcov = vcovHC(model1, type = "HC1"))
+coeftest(model2, vcov = vcovHC(model2, type = "HC1"))
+```
+
+```{r reset_test}
+resettest(model1, power = 2:3, type = "fitted")
+resettest(model2, power = 2:3, type = "fitted")
+```
+
+```{r vif}
+vif(model1)
+vif(model2)
+```
+
+```{r residual_plots}
+par(mfrow = c(2, 2))
+plot(model2)
+par(mfrow = c(1, 1))
+```
+
+```{r correlation_matrix}
+cor_vars <- busan[, c("log_price", "log_subway", "Floor",
+                      "Construction year", "Size of unit",
+                      "Parking space per household", "log_CBD",
+                      "Population density",
+                      "Ratio of adults with higher degrees")]
+round(cor(cor_vars), 3)
+```
+
+```{r regression_table, results='asis'}
+stargazer(model1, model2, type = "html",
+          title = "Determinants of Busan Condominium Prices",
+          dep.var.labels = "Log(Price per M2)",
+          covariate.labels = c(
+            "Log(Subway distance)", "Floor", "Construction year",
+            "Size of unit", "Parking per household",
+            "Number of households", "Heating type",
+            "Log(CBD distance)", "Bus stops", "Higher degree ratio",
+            "Population density", "Log(Waterfront distance)",
+            "Spring", "Autumn", "Winter"),
+          star.cutoffs = c(0.05, 0.01, 0.001), digits = 4,
+          omit.stat = c("ser"),
+          notes = "Robust standard errors applied separately via coeftest()")
+```
